@@ -2,53 +2,98 @@ package com.lo.vpnauto;
 import android.app.*;
 import android.content.Intent;
 import android.net.VpnService;
-import android.os.*;
+import android.os.ParcelFileDescriptor;
 import com.jcraft.jsch.*;
-import hev.htproxy.TProxyService;
-import java.io.*;
+import java.io.File;
+import java.io.FileWriter;
 import java.util.Properties;
-public class TunnelVpnService extends VpnService {
-  public interface Listener{void onLog(String s);void onStatus(boolean c);}
-  public static Listener listener; public static volatile boolean running=false,connected=false;
-  public static volatile long startTime=0;
-  private Session session; private SocksServer socks; private int tunFd=-1; private Thread worker;
-  private String host,user,pass; private int port=22;
-  static void log(String s){if(listener!=null)listener.onLog(s);}
-  static void status(boolean c){connected=c;if(listener!=null)listener.onStatus(c);}
-  public int onStartCommand(Intent i,int f,int id){
-    if(i!=null&&"STOP".equals(i.getAction())){stopAll();return START_NOT_STICKY;}
-    if(running)return START_STICKY;
-    host=i.getStringExtra("host");user=i.getStringExtra("user");pass=i.getStringExtra("pass");port=i.getIntExtra("port",22);
-    running=true;startForeground(1,notif("Connecting..."));
-    worker=new Thread(this::runTunnel);worker.setDaemon(true);worker.start();
-    return START_STICKY;}
-  Notification notif(String t){
-    NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
-    if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(new NotificationChannel("vpn","LO Tunnel",NotificationManager.IMPORTANCE_LOW));
-    Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,"vpn"):new Notification.Builder(this);
-    return b.setContentTitle("LO Tunnel Pro").setContentText(t).setSmallIcon(android.R.drawable.ic_lock_lock).build();}
-  void runTunnel(){
-    try{
-      connectSsh();
-      socks=new SocksServer(()->session);socks.start();log("> SOCKS5 127.0.0.1:1080 aktif");
-      Builder bd=new Builder();bd.setSession("LO Tunnel Pro");bd.setMtu(8500);
-      bd.addAddress("198.18.0.1",32);bd.addRoute("0.0.0.0",0);bd.addDnsServer("8.8.8.8");bd.addDnsServer("1.1.1.1");
-      try{bd.addDisallowedApplication(getPackageName());}catch(Exception e){}
-      ParcelFileDescriptor pfd=bd.establish();
-      if(pfd==null)throw new Exception("VPN permission ditolak");
-      tunFd=pfd.detachFd();
-      File cfg=new File(getFilesDir(),"hev.yml");
-      FileWriter w=new FileWriter(cfg);
-      w.write("tunnel:\n  mtu: 8500\n  ipv4: 198.18.0.1\nsocks5:\n  port: 1080\n  address: 127.0.0.1\n  udp: 'udp'\nmisc:\n  task-stack-size: 81920\n");
-      w.close();
-      boolean ok=TProxyService.TProxyStartService(cfg.getAbsolutePath(),tunFd);
-      log("> tun2socks start: "+ok);
-      if(!ok)throw new Exception("tun2socks gagal start");
-      startTime=System.currentTimeMillis();status(true);
-      startForeground(1,notif("Connected - "+host));
-      log("> VPN CONNECTED 🔑 semua aplikasi lewat SSH");
-      while(running){
-        Thread.sleep(1000);
+public class TunnelVpnService extends VpnService{
+public interface Listener{
+void onLog(String s);
+void onStatus(boolean c);
+}
+public static Listener listener;
+public static boolean connected;
+public static long startTime;
+private String host,user,pass;
+private int port;
+private volatile boolean running;
+private Thread worker;
+private Session session;
+private SocksServer socks;
+private int tunFd=-1;
+private void log(String s){
+if(listener!=null)listener.onLog(s);
+}
+private void status(boolean c){
+connected=c;
+if(listener!=null)listener.onStatus(c);
+}
+private Notification notif(String text){
+NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
+if(android.os.Build.VERSION.SDK_INT>=26){
+nm.createNotificationChannel(new NotificationChannel("vpn","VPN",NotificationManager.IMPORTANCE_LOW));
+}
+Notification.Builder b=android.os.Build.VERSION.SDK_INT>=26?
+new Notification.Builder(this,"vpn"):new Notification.Builder(this);
+return b.setContentTitle("vpn-jantit")
+.setContentText(text)
+.setSmallIcon(android.R.drawable.ic_lock_lock)
+.setOngoing(true).build();
+}
+public int onStartCommand(Intent intent,int flags,int startId){
+if(intent!=null&&"STOP".equals(intent.getAction())){
+running=false;stopAll();return START_NOT_STICKY;
+}
+host=intent.getStringExtra("host");
+user=intent.getStringExtra("user");
+pass=intent.getStringExtra("pass");
+port=intent.getIntExtra("port",22);
+running=true;
+startForeground(1,notif("Connecting - "+host));
+worker=new Thread(this::runTunnel);
+worker.start();
+return START_STICKY;
+}
+private void connectSsh()throws Exception{
+JSch j=new JSch();
+session=j.getSession(user,host,port);
+session.setPassword(pass);
+Properties c=new Properties();
+c.put("StrictHostKeyChecking","no");
+c.put("PreferredAuthentications","password");
+session.setConfig(c);
+session.setTimeout(30000);
+session.connect(30000);
+log("> SSH terhubung "+host+":"+port);
+}
+private void runTunnel(){
+try{
+connectSsh();
+socks=new SocksServer(()->session);
+socks.start();
+Builder b=new Builder();
+b.setSession("vpn-jantit");
+b.setMtu(8500);
+b.addAddress("198.18.0.1",32);
+b.addRoute("0.0.0.0",0);
+b.addDnsServer("8.8.8.8");
+b.addDisallowedApplication(getPackageName());
+ParcelFileDescriptor tun=b.establish();
+if(tun==null)throw new Exception("VPN ditolak");
+tunFd=tun.detachFd();
+File cfg=new File(getFilesDir(),"hev.yaml");
+FileWriter w=new FileWriter(cfg);
+w.write("tunnel:\n  mtu: 8500\n  ipv4: 198.18.0.1\nsocks5:\n  port: 1080\n  address: 127.0.0.1\n  udp: 'udp'\nmisc:\n  task-stack-size: 81920\n");
+w.close();
+boolean ok=TProxyService.TProxyStartService(cfg.getAbsolutePath(),tunFd);
+log("> tun2socks start: "+ok);
+if(!ok)throw new Exception("tun2socks gagal start");
+startTime=System.currentTimeMillis();status(true);
+startForeground(1,notif("Connected - "+host));
+log("> VPN CONNECTED semua aplikasi lewat SSH");
+while(running){
+Thread.sleep(1000);
 }
 }catch(Exception e){
 if(running)log("Error: "+e.getMessage());
@@ -56,17 +101,10 @@ if(running)log("Error: "+e.getMessage());
 status(false);
 stopAll();
 }
-private void log(String s){
-if(listener!=null)listener.onLog(s);
-}
-private void status(boolean c){
-connected=c;
-if(c)startTime=System.currentTimeMillis();
-if(listener!=null)listener.onStatus(c);
-}
 private void stopAll(){
 running=false;connected=false;
 try{TProxyService.TProxyStopService();}catch(Exception ignored){}
+try{if(socks!=null)socks.stop();}catch(Exception ignored){}
 try{if(session!=null)session.disconnect();}catch(Exception ignored){}
 session=null;socks=null;
 if(tunFd>=0){
