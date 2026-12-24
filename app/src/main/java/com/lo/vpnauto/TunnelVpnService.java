@@ -20,7 +20,7 @@ public static long startTime;
 private String host,user,pass;
 private int port;
 private Thread worker;
-private Session session;
+private volatile Session session;
 private SocksServer socks;
 private int tunFd=-1;
 private void log(String s){
@@ -44,7 +44,8 @@ return b.setContentTitle("vpn-jantit")
 }
 public int onStartCommand(Intent intent,int flags,int startId){
 if(intent!=null&&"STOP".equals(intent.getAction())){
-running=false;stopAll();return START_NOT_STICKY;
+running=false;cleanup();stopForeground(true);stopSelf();
+return START_NOT_STICKY;
 }
 host=intent.getStringExtra("host");
 user=intent.getStringExtra("user");
@@ -62,17 +63,20 @@ session=j.getSession(user,host,port);
 session.setPassword(pass);
 Properties c=new Properties();
 c.put("StrictHostKeyChecking","no");
-c.put("PreferredAuthentications","password");
+c.put("PreferredAuthentications","password,keyboard-interactive");
+c.put("TCPKeepAlive","yes");
 session.setConfig(c);
 session.setTimeout(30000);
+session.setServerAliveInterval(15000);
+session.setServerAliveCountMax(3);
 session.connect(30000);
 log("> SSH terhubung "+host+":"+port);
 }
-private void runTunnel(){
-try{
-connectSsh();
+private void startTun()throws Exception{
 socks=new SocksServer(()->session);
-socks.start();
+new Thread(()->socks.start()).start();
+Thread.sleep(500);
+log("> socks5 lokal jalan 1080");
 Builder b=new Builder();
 b.setSession("vpn-jantit");
 b.setMtu(8500);
@@ -83,42 +87,59 @@ b.addDisallowedApplication(getPackageName());
 ParcelFileDescriptor tun=b.establish();
 if(tun==null)throw new Exception("VPN ditolak");
 tunFd=tun.detachFd();
+log("> tun jadi fd="+tunFd);
 File cfg=new File(getFilesDir(),"hev.yaml");
 FileWriter w=new FileWriter(cfg);
 w.write("tunnel:\n  mtu: 8500\n  ipv4: 198.18.0.1\nsocks5:\n  port: 1080\n  address: 127.0.0.1\n  udp: 'udp'\nmisc:\n  task-stack-size: 81920\n");
 w.close();
+log("> start tun2socks...");
 boolean ok=TProxyService.TProxyStartService(cfg.getAbsolutePath(),tunFd);
 log("> tun2socks start: "+ok);
 if(!ok)throw new Exception("tun2socks gagal start");
-startTime=System.currentTimeMillis();status(true);
+}
+private void runTunnel(){
+int attempt=0;
+while(running){
+attempt++;
+try{
+log("> connect percobaan "+attempt+" ke "+host+":"+port);
+connectSsh();
+startTun();
+attempt=0;
+startTime=System.currentTimeMillis();
+status(true);
 startForeground(1,notif("Connected - "+host));
 log("> VPN CONNECTED semua aplikasi lewat SSH");
-while(running){
+while(running&&session!=null&&session.isConnected()){
 Thread.sleep(1000);
 }
-}catch(Exception e){
-if(running)log("Error: "+e.getMessage());
+if(running)log("> SSH putus, reconnect...");
+}catch(Throwable e){
+log("ERROR: "+e);
 }
 status(false);
-stopAll();
+cleanup();
+if(running){
+try{Thread.sleep(3000);}catch(Exception ignored){}
 }
-private void stopAll(){
-running=false;connected=false;
-try{TProxyService.TProxyStopService();}catch(Exception ignored){}
-try{if(socks!=null)socks.stop();}catch(Exception ignored){}
-try{if(session!=null)session.disconnect();}catch(Exception ignored){}
-session=null;socks=null;
-if(tunFd>=0){
-try{ParcelFileDescriptor.adoptFd(tunFd).close();}catch(Exception ignored){}
-tunFd=-1;
 }
 stopForeground(true);
 stopSelf();
 }
+private void cleanup(){
+try{TProxyService.TProxyStopService();}catch(Throwable ignored){}
+try{if(socks!=null)socks.stop();}catch(Throwable ignored){}
+try{if(session!=null)session.disconnect();}catch(Throwable ignored){}
+session=null;socks=null;
+if(tunFd>=0){
+try{ParcelFileDescriptor.adoptFd(tunFd).close();}catch(Throwable ignored){}
+tunFd=-1;
+}
+}
 public void onDestroy(){
-running=false;stopAll();super.onDestroy();
+running=false;cleanup();super.onDestroy();
 }
 public void onRevoke(){
-running=false;stopAll();super.onRevoke();
+running=false;cleanup();super.onRevoke();
 }
 }
