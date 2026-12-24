@@ -48,4 +48,38 @@ public class TunnelVpnService extends VpnService {
       startForeground(1,notif("Connected - "+host));
       log("> VPN CONNECTED 🔑 semua aplikasi lewat SSH");
       while(running){
-        Thread
+        Thread.sleep(1000);
+}
+}catch(Exception e){
+if(running)log("Error: "+e.getMessage());
+}
+status(false);
+stopAll();
+}
+private void log(String s){
+if(listener!=null)listener.onLog(s);
+}
+private void status(boolean c){
+connected=c;
+if(c)startTime=System.currentTimeMillis();
+if(listener!=null)listener.onStatus(c);
+}
+private void stopAll(){
+running=false;connected=false;
+try{TProxyService.TProxyStopService();}catch(Exception ignored){}
+try{if(session!=null)session.disconnect();}catch(Exception ignored){}
+session=null;socks=null;
+if(tunFd>=0){
+try{ParcelFileDescriptor.adoptFd(tunFd).close();}catch(Exception ignored){}
+tunFd=-1;
+}
+stopForeground(true);
+stopSelf();
+}
+public void onDestroy(){
+running=false;stopAll();super.onDestroy();
+}
+public void onRevoke(){
+running=false;stopAll();super.onRevoke();
+}
+}
