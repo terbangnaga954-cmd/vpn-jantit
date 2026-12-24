@@ -19,13 +19,11 @@ public static volatile boolean running;
 public static long startTime;
 private String host,user,pass;
 private int port;
-private Thread worker;
 private volatile Session session;
 private SocksServer socks;
 private int tunFd=-1;
-private void log(String s){
-if(listener!=null)listener.onLog(s);
-}
+private boolean tunStarted=false;
+private void log(String s){if(listener!=null)listener.onLog(s);}
 private void status(boolean c){
 connected=c;
 if(listener!=null)listener.onStatus(c);
@@ -37,7 +35,7 @@ nm.createNotificationChannel(new NotificationChannel("vpn","VPN",NotificationMan
 }
 Notification.Builder b=android.os.Build.VERSION.SDK_INT>=26?
 new Notification.Builder(this,"vpn"):new Notification.Builder(this);
-return b.setContentTitle("vpn-jantit")
+return b.setContentTitle("LO TUNNEL PRO")
 .setContentText(text)
 .setSmallIcon(android.R.drawable.ic_lock_lock)
 .setOngoing(true).build();
@@ -47,14 +45,14 @@ if(intent!=null&&"STOP".equals(intent.getAction())){
 running=false;cleanup();stopForeground(true);stopSelf();
 return START_NOT_STICKY;
 }
+if(running)return START_STICKY;
 host=intent.getStringExtra("host");
 user=intent.getStringExtra("user");
 pass=intent.getStringExtra("pass");
 port=intent.getIntExtra("port",22);
 running=true;
 startForeground(1,notif("Connecting - "+host));
-worker=new Thread(this::runTunnel);
-worker.start();
+new Thread(this::runTunnel).start();
 return START_STICKY;
 }
 private void connectSsh()throws Exception{
@@ -67,7 +65,7 @@ c.put("PreferredAuthentications","password,keyboard-interactive");
 c.put("TCPKeepAlive","yes");
 session.setConfig(c);
 session.setTimeout(30000);
-session.setServerAliveInterval(15000);
+session.setServerAliveInterval(10000);
 session.setServerAliveCountMax(3);
 session.connect(30000);
 log("> SSH terhubung "+host+":"+port);
@@ -78,11 +76,12 @@ new Thread(()->{try{socks.start();}catch(Exception e){log("ERROR socks: "+e);}})
 Thread.sleep(500);
 log("> socks5 lokal jalan 1080");
 Builder b=new Builder();
-b.setSession("vpn-jantit");
+b.setSession("LO TUNNEL PRO");
 b.setMtu(8500);
 b.addAddress("198.18.0.1",32);
 b.addRoute("0.0.0.0",0);
 b.addDnsServer("8.8.8.8");
+b.addDnsServer("1.1.1.1");
 b.addDisallowedApplication(getPackageName());
 ParcelFileDescriptor tun=b.establish();
 if(tun==null)throw new Exception("VPN ditolak");
@@ -92,7 +91,6 @@ File cfg=new File(getFilesDir(),"hev.yaml");
 FileWriter w=new FileWriter(cfg);
 w.write("tunnel:\n  mtu: 8500\n  ipv4: 198.18.0.1\nsocks5:\n  port: 1080\n  address: 127.0.0.1\n  udp: 'udp'\nmisc:\n  task-stack-size: 81920\n");
 w.close();
-log("> start tun2socks...");
 String cfgPath=cfg.getAbsolutePath();
 int fd=tunFd;
 new Thread(()->{
@@ -100,6 +98,7 @@ boolean ok=TProxyService.TProxyStartService(cfgPath,fd);
 log("> tun2socks berhenti: "+ok);
 }).start();
 Thread.sleep(500);
+tunStarted=true;
 log("> tun2socks jalan");
 }
 private void runTunnel(){
@@ -109,29 +108,32 @@ attempt++;
 try{
 log("> connect percobaan "+attempt+" ke "+host+":"+port);
 connectSsh();
-startTun();
+if(!tunStarted)startTun();
 attempt=0;
-startTime=System.currentTimeMillis();
+if(startTime==0)startTime=System.currentTimeMillis();
 status(true);
 startForeground(1,notif("Connected - "+host));
 log("> VPN CONNECTED semua aplikasi lewat SSH");
 while(running&&session!=null&&session.isConnected()){
 Thread.sleep(1000);
 }
-if(running)log("> SSH putus, reconnect...");
+if(running)log("> SSH putus, reconnect tanpa bongkar VPN...");
 }catch(Throwable e){
 log("ERROR: "+e);
 }
 status(false);
-cleanup();
+try{if(session!=null)session.disconnect();}catch(Throwable ignored){}
+session=null;
 if(running){
-try{Thread.sleep(3000);}catch(Exception ignored){}
+try{Thread.sleep(2000);}catch(Exception ignored){}
 }
 }
+cleanup();
 stopForeground(true);
 stopSelf();
 }
 private void cleanup(){
+status(false);startTime=0;tunStarted=false;
 try{TProxyService.TProxyStopService();}catch(Throwable ignored){}
 try{if(socks!=null)socks.stop();}catch(Throwable ignored){}
 try{if(session!=null)session.disconnect();}catch(Throwable ignored){}
@@ -141,10 +143,6 @@ try{ParcelFileDescriptor.adoptFd(tunFd).close();}catch(Throwable ignored){}
 tunFd=-1;
 }
 }
-public void onDestroy(){
-running=false;cleanup();super.onDestroy();
-}
-public void onRevoke(){
-running=false;cleanup();super.onRevoke();
-}
+public void onDestroy(){running=false;cleanup();super.onDestroy();}
+public void onRevoke(){running=false;cleanup();super.onRevoke();}
 }
