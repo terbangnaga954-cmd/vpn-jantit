@@ -1,0 +1,16 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.lo.vpnauto'
+    compileSdk 34
+    defaultConfig {
+        applicationId "com.lo.vpnauto"
+        minSdk 24
+        targetSdk 34
+        versionCode 3
+        versionName "1.3"
+    }
+}
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'com.github.mwiede:jsch:0.2.17'
+}
