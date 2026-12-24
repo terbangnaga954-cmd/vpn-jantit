@@ -74,7 +74,7 @@ log("> SSH terhubung "+host+":"+port);
 }
 private void startTun()throws Exception{
 socks=new SocksServer(()->session);
-new Thread(()->socks.start()).start();
+new Thread(()->{try{socks.start();}catch(Exception e){log("ERROR socks: "+e);}}).start();
 Thread.sleep(500);
 log("> socks5 lokal jalan 1080");
 Builder b=new Builder();
