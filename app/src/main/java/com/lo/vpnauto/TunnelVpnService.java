@@ -93,9 +93,14 @@ FileWriter w=new FileWriter(cfg);
 w.write("tunnel:\n  mtu: 8500\n  ipv4: 198.18.0.1\nsocks5:\n  port: 1080\n  address: 127.0.0.1\n  udp: 'udp'\nmisc:\n  task-stack-size: 81920\n");
 w.close();
 log("> start tun2socks...");
-boolean ok=TProxyService.TProxyStartService(cfg.getAbsolutePath(),tunFd);
-log("> tun2socks start: "+ok);
-if(!ok)throw new Exception("tun2socks gagal start");
+String cfgPath=cfg.getAbsolutePath();
+int fd=tunFd;
+new Thread(()->{
+boolean ok=TProxyService.TProxyStartService(cfgPath,fd);
+log("> tun2socks berhenti: "+ok);
+}).start();
+Thread.sleep(500);
+log("> tun2socks jalan");
 }
 private void runTunnel(){
 int attempt=0;
